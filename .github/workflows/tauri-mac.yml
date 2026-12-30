@@ -3,7 +3,7 @@ name: tauri-mac
 on:
   workflow_dispatch: {}
   push:
-    branches: [ci/tauri-mac]
+    branches: [ci/tauri-mac2]
 jobs:
   mac:
     strategy:
@@ -45,3 +45,7 @@ jobs:
           path: |
             report/*.txt
             tools/ai-switch/dist-tauri/*
+      - name: Kết luận (đỏ nếu có test hỏng)
+        if: always()
+        run: |
+          ! grep -E '^# fail [1-9]|HỎNG|THẤT BẠI|test result: FAILED' ../../report/*.txt
