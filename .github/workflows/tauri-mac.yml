@@ -1,0 +1,51 @@
+# Dựng và kiểm chứng bản Tauri trên macOS bằng runner GitHub-hosted. CHỈ chạy ở repo cá nhân (nvs99bn/onex-tools) vì billing của tổ chức đang tắt.
+name: tauri-mac
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [ci/tauri-mac3]
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: tools/ai-switch
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Thông tin máy
+        run: |
+          mkdir -p ../../report
+          { sw_vers; uname -m; node -v; rustc -V; cargo -V; } 2>&1 | tee ../../report/00-may.txt
+      - run: npm ci
+      - name: Test JS
+        continue-on-error: true
+        run: npm test 2>&1 | tee ../../report/01-test-js.txt; exit ${PIPESTATUS[0]}
+      - name: Test Rust và đối chiếu CLI Rust với bản JS
+        continue-on-error: true
+        run: npm run rust:parity 2>&1 | tee ../../report/02-rust.txt; exit ${PIPESTATUS[0]}
+      - name: Dựng dmg (Tauri)
+        run: npm run tauri:build 2>&1 | tee ../../report/03-tauri-build.txt; exit ${PIPESTATUS[0]}
+      - name: Smoke và e2e trên bản vừa dựng
+        continue-on-error: true
+        run: |
+          npm run smoke:tauri 2>&1 | tee ../../report/04-smoke.txt
+          npm run e2e:tauri 2>&1 | tee ../../report/05-e2e.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tauri-mac-${{ matrix.os }}
+          path: |
+            report/*.txt
+            tools/ai-switch/dist-tauri/*
+      - name: Kết luận (đỏ nếu có test hỏng)
+        if: always()
+        run: |
+          ! grep -E '^# fail [1-9]|HỎNG|THẤT BẠI|test result: FAILED' ../../report/*.txt
