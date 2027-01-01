@@ -1,0 +1,34 @@
+# Dựng và kiểm tra AI Switch cho macOS (gộp chip Apple + Intel) và Linux (x64, ARM64). CHỈ chạy ở repo cá nhân; không dùng bí mật nào.
+name: build-all
+on: { workflow_dispatch: {}, push: { branches: [ci/build-all] } }
+defaults: { run: { working-directory: tools/ai-switch, shell: bash } }
+jobs:
+  linux:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-22.04-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf musl-tools xvfb xterm dbus-x11 xdg-utils file libfuse2
+      - run: npm ci && npm test
+      - run: npm run rust:parity
+      - run: npm run tauri:build
+      - name: Kiểm tra giao diện
+        run: dbus-run-session -- xvfb-run -a npm run e2e:tauri | tee /tmp/e2e.txt | grep -E "^==|HỎNG|NGOẠI|bước đạt"; exit ${PIPESTATUS[0]}
+      - name: Mở terminal thật
+        run: cd rust && TERMINAL=xterm xvfb-run -a cargo test --release -p aisw-core -- --ignored linux_real
+      - name: aisw trên nhiều bản Linux, .deb trên Ubuntu 24.04 và Debian 12, AppImage
+        run: |
+          set -e; D=$PWD/dist-tauri; A=$(ls $D | grep '^aisw-'); chmod +x $D/$A $D/*.AppImage; file $D/$A
+          for i in alpine:3 debian:10 fedora:41; do echo "$i: $(docker run --rm -v $D:/d $i /d/$A --version)"; done
+          cat > $D/t.sh <<'S'
+          set -e; export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq /d/*.deb xvfb xauth dbus-x11 >/dev/null 2>&1; aisw --version; H=$(mktemp -d); mkdir -p $H/.local/bin; printf '#!/bin/sh\necho "2.1.358 (Claude Code)"\n' > $H/.local/bin/claude; chmod +x $H/.local/bin/claude
+          AI_SWITCH_ALLOW_TEST_HOOKS=1 AI_SWITCH_HOME=$H AI_SWITCH_SHOT=$H/s AI_SWITCH_EVAL="window.api.cliInfo('claude').then(r=>JSON.stringify(r.data))" timeout 60 dbus-run-session -- xvfb-run -a $APP; echo "KET_QUA $(cat $H/s.txt)"; grep -q '2.1.358' $H/s.txt
+          S
+          for i in ubuntu:24.04 debian:12; do echo "== .deb trên $i"; docker run --rm -e APP=ai-switch -v $D:/d $i bash /d/t.sh; done
+          H=$(mktemp -d); AI_SWITCH_ALLOW_TEST_HOOKS=1 AI_SWITCH_HOME=$H AI_SWITCH_SHOT=$H/s AI_SWITCH_EVAL="window.api.appInfo().then(r=>JSON.stringify(r.data))" timeout 90 dbus-run-session -- xvfb-run -a $D/*.AppImage; echo "AppImage: $(cat $H/s.txt)"; rm $D/t.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ matrix.os }}", path: "tools/ai-switch/dist-tauri/*" }
