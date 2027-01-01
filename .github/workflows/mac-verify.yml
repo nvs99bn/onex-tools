@@ -1,0 +1,18 @@
+name: mac-verify
+on: { push: { branches: [ci/mac-verify] } }
+jobs:
+  v:
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Gatekeeper
+        run: |
+          U=https://github.com/OneXApis/onex-tools/releases/download/ai-switch-v0.7.4; sw_vers -productVersion; uname -m
+          curl -sLO $U/AI-Switch-0.7.4-universal.zip; curl -sLO $U/aisw-0.7.4-macos-universal; chmod +x aisw-*
+          ditto -x -k AI-Switch-0.7.4-universal.zip x; A="x/AI Switch.app"; xattr -w com.apple.quarantine "0083;00000000;Safari;" "$A"
+          codesign --verify --deep --strict --verbose=2 "$A"; spctl --assess --type execute --verbose=4 "$A"; xcrun stapler validate "$A"; ./aisw-0.7.4-macos-universal --version
+      - name: Giao diện trên app đã ký
+        run: |
+          git clone -q --depth 1 -b ai-switch-v0.7.4 https://github.com/OneXApis/onex-tools r; xattr -d com.apple.quarantine "x/AI Switch.app" || true
+          cd r/tools/ai-switch; node scripts/e2e.js --exe "$GITHUB_WORKSPACE/x/AI Switch.app/Contents/MacOS/ai-switch" | grep -E "HỎNG|KHÔNG CÓ|bước đạt"
