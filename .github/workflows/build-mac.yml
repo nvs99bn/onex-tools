@@ -1,0 +1,28 @@
+# Dựng và kiểm tra AI Switch cho macOS (gộp chip Apple + Intel) và Linux (x64, ARM64). CHỈ chạy ở repo cá nhân; không dùng bí mật nào.
+name: build-mac
+on: { workflow_dispatch: {}, push: { branches: [ci/build-mac] } }
+defaults: { run: { working-directory: tools/ai-switch, shell: bash } }
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci && npm test
+      - run: npm run tauri:build
+      - name: Đối chiếu aisw (phần chip Apple, rồi phần Intel qua Rosetta)
+        run: |
+          B=$PWD/dist-tauri/$(ls dist-tauri | grep '^aisw-'); chmod +x $B; lipo -archs $B; T="test/cli.test.js test/managed.test.js test/failover.test.js test/usage.test.js test/rotation.test.js"
+          AISW_NATIVE=$B node --test $T | grep -E "^# (pass|fail)"; printf '#!/bin/sh\nexec arch -x86_64 "%s" "$@"\n' $B > /tmp/aisw-x64; chmod +x /tmp/aisw-x64; AISW_NATIVE=/tmp/aisw-x64 node --test $T | grep -E "^# (pass|fail)"
+      - name: Giao diện, cả hai kiến trúc, và mở như từ Finder
+        run: |
+          mkdir /tmp/x; tar -xzf dist-tauri/app-de-ky.tar.gz -C /tmp/x; E="/tmp/x/AI Switch.app/Contents/MacOS/ai-switch"; lipo -archs "$E"
+          node scripts/e2e.js --tauri --exe "$E" | grep -E "HỎNG|NGOẠI|bước đạt"; printf '#!/bin/sh\nexec arch -x86_64 "%s" "$@"\n' "$E" > /tmp/app-x64; chmod +x /tmp/app-x64; echo "Intel:"; node scripts/e2e.js --tauri --exe /tmp/app-x64 | grep -E "HỎNG|NGOẠI|bước đạt"
+          H=$(mktemp -d); mkdir -p $H/.local/bin; printf '#!/bin/sh\necho "2.1.358 (Claude Code)"\n' > $H/.local/bin/claude; chmod +x $H/.local/bin/claude
+          env -i HOME=$HOME PATH=/usr/bin:/bin:/usr/sbin:/sbin AI_SWITCH_ALLOW_TEST_HOOKS=1 AI_SWITCH_HOME=$H AI_SWITCH_SHOT=$H/s AI_SWITCH_EVAL="window.api.cliInfo('claude').then(r=>JSON.stringify(r.data))" "$E"; echo "PATH như Finder: $(cat $H/s.txt)"; grep -q '2.1.358' $H/s.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ matrix.os }}", path: "tools/ai-switch/dist-tauri/*" }
